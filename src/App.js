@@ -1,81 +1,133 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import { GoogleGenerativeAI } from "@google/generative-ai";
-import "./Chat.css"; // Link to the custom CSS
+import "./App.css"; // Import CSS
 
-const genAI = new GoogleGenerativeAI("YOUR_API_KEY"); // Replace with your actual API key
+const genAI = new GoogleGenerativeAI("AIzaSyDIUHoOrH3R44JIuLIOv60eJ643CKYEZdU");
 
 function App() {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
-  const chatContainerRef = useRef(null);
+  const [showHistory, setShowHistory] = useState(false);
   const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
+
+  const fetchHistory = () => {
+    fetch("http://localhost:8080/get")
+      .then((res) => res.json())
+      .then((data) => {
+        const cleaned = data.map((msg) => ({
+          ...msg,
+          geminidata: msg.geminidata.replace(/[\n\*]/g, " ").trim(),
+        }));
+        setMessages(cleaned);
+        setShowHistory(true);
+      })
+      .catch((err) => console.error("Error fetching history:", err));
+  };
+
+  
+  const toggleHistory = () => {
+    if (!showHistory) {
+      fetchHistory();
+    } else {
+      setShowHistory(false);
+    }
+  };
 
   const sendMessage = async () => {
     if (!input.trim()) return;
 
-    const userMessage = { role: "user", text: input };
-    setMessages((prev) => [...prev, userMessage]);
-    setInput("");
+    setMessages((prev) => [...prev, { role: "user", text: input }]);
 
     try {
-      const chat = model.startChat({
-        history: messages.map((m) => ({
-          role: m.role,
-          parts: [{ text: m.text }],
-        })),
-      });
-
-      const result = await chat.sendMessage(input);
+      const result = await model.generateContent(input);
       const response = await result.response.text();
+      const cleanedResponse = response.replace(/[\n\*]/g, " ").trim();
 
-      const botMessage = { role: "model", text: response };
-      setMessages((prev) => [...prev, botMessage]);
+      setMessages((prev) => [...prev, { role: "bot", text: cleanedResponse }]);
+
+      await fetch("http://localhost:8080/post", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userdata: input, geminidata: cleanedResponse }),
+      });
     } catch (error) {
       setMessages((prev) => [
         ...prev,
-        { role: "model", text: "❌ Error: " + error.message },
+        { role: "bot", text: "Error: " + error.message },
       ]);
+    }
+    setInput("");
+  };
+
+  
+  const deleteMessage = async (id) => {
+    try {
+      await fetch(`http://localhost:8080/delete/${id}`, { method: "DELETE" });
+      setMessages((prev) => prev.filter((msg) => msg.id !== id));
+    } catch (err) {
+      console.error("Error deleting message:", err);
     }
   };
 
-  useEffect(() => {
-    chatContainerRef.current?.scrollTo({
-      top: chatContainerRef.current.scrollHeight,
-      behavior: "smooth",
-    });
-  }, [messages]);
-
   return (
-    <div className="chat-app">
-      <header className="chat-header">Gemini Chat (React + Gemini API)</header>
+    <div className="app-container">
+      <h2>API FRONTEND</h2>
 
-      <div className="chat-body" ref={chatContainerRef}>
-        {messages.map((msg, idx) => (
-          <div
-            key={idx}
-            className={`chat-message ${
-              msg.role === "user" ? "user-message" : "bot-message"
-            }`}
-          >
-            {msg.text}
-          </div>
-        ))}
-      </div>
+     
+      <button className="history-btn" onClick={toggleHistory}>
+        {showHistory ? "Hide History" : "Show History"}
+      </button>
 
-      <div className="chat-input-area">
+      {showHistory && (
+        <div className="history-box">
+          {messages.map((msg, i) => (
+            <div key={msg.id || i} className="history-item">
+              {msg.userdata ? (
+                <p>
+                  <b>You:</b> {msg.userdata}
+                </p>
+              ) : (
+                <p>
+                  <b>You:</b> {msg.role === "user" ? msg.text : ""}
+                </p>
+              )}
+              {msg.geminidata || msg.role === "bot" ? (
+                <p>
+                  <b>Gemini:</b> {msg.geminidata || msg.text}
+                </p>
+              ) : null}
+
+             
+              {msg.id && (
+                <button
+                  className="delete-btn"
+                  onClick={() => deleteMessage(msg.id)}
+                >
+                  Delete
+                </button>
+              )}
+              <hr />
+            </div>
+          ))}
+        </div>
+      )}
+
+      
+      <div className="input-box">
         <input
-          className="chat-input"
-          placeholder="Type your message..."
+          type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && sendMessage()}
+          placeholder="Type a message..."
         />
-        <button className="send-button" onClick={sendMessage}>
-          Send
+        <button className="send-btn" onClick={sendMessage}>
+
+          Send Message
         </button>
       </div>
     </div>
   );
 }
 
-export default App;
+export default App;
